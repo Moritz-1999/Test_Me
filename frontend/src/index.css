@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ag-background-color: #1e293b;
+  --ag-header-background-color: #0f172a;
+  --ag-odd-row-background-color: #1e293b;
+  --ag-row-hover-color: #334155;
+  --ag-border-color: #334155;
+  --ag-foreground-color: #e2e8f0;
+  --ag-header-foreground-color: #94a3b8;
+  --ag-font-size: 13px;
+  --ag-font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  --ag-value-change-value-highlight-background-color: rgba(34, 197, 94, 0.2);
+  --ag-value-change-delta-up-color: #22c55e;
+  --ag-value-change-delta-down-color: #ef4444;
+}
+
+body {
+  background-color: #0f172a;
+  color: #e2e8f0;
+  font-family: 'JetBrains Mono', monospace;
+  margin: 0;
+  padding: 0;
+}
+
+/* AG Grid flash animation */
+.ag-cell-data-changed-animation {
+  background-color: rgba(34, 197, 94, 0.3) !important;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0f172a; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #475569; }

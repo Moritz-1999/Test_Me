@@ -1,0 +1,60 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg
+pip-wheel-metadata/
+*.whl
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.cache/
+.npm/
+*.tsbuildinfo
+
+# Data & cache
+backend/data/cache/*.parquet
+backend/data/cache/*.arrow
+backend/data/cache/*.feather
+
+# Environment & secrets
+.env
+# (keep .env.example tracked)
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
