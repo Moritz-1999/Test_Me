@@ -85,6 +85,8 @@ def test_zero_historical_volume_cannot_trigger_surge(history):
     indicators = init_indicators_from_history(history)
     update_all_indicators(indicators, tick(221, 100))
     assert indicators["vol_ratio"] == 0
+    update_all_indicators(indicators, tick(221, 100))
+    assert indicators["_vwap_state"]["cum_vol"] == 1
 
 
 def run_scheduler(monkeypatch, *times):

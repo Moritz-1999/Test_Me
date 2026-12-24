@@ -548,17 +548,22 @@ def update_all_indicators(
     )
 
     avg_volume = indicators["vol_20d_avg"]
-    ratio = volume / avg_volume if avg_volume > 0 else 0.0
-    # Quotes can repeat the last trade. With a fixed session denominator,
-    # an unchanged positive ratio means no additional shares traded.
-    if ratio > 0 and ratio == indicators["vol_ratio"]:
-        ltq = 0.0
-    indicators["vol_ratio"] = ratio
-    indicators["vwap"] = update_vwap(indicators["_vwap_state"], ltp, ltq)
+    indicators["vol_ratio"] = volume / avg_volume if avg_volume > 0 else 0.0
+
+    # Quote updates may repeat the last trade even without new volume.
+    # Use the raw feed counter so this also works without historical data.
+    vwap = indicators["_vwap_state"]
+    if volume > 0:
+        if volume <= vwap.get("last_volume", 0):
+            ltq = 0.0
+        else:
+            vwap["last_volume"] = volume
+    indicators["vwap"] = update_vwap(vwap, ltp, ltq)
 
 
 def reset_vwap(indicators: dict[str, Any]) -> None:
     """Clear the session accumulators and displayed VWAP before market open."""
+    indicators["_vwap_state"].pop("last_volume", None)
     indicators["_vwap_state"].update(cum_tpv=0.0, cum_vol=0.0)
     indicators["vwap"] = 0.0
     indicators["vol_ratio"] = 0.0
