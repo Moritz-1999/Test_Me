@@ -75,6 +75,9 @@ def test_day_volume_and_incremental_vwap(stock):
     update_all_indicators(indicators, tick(224, 1700, 1))
     assert indicators["vol_ratio"] == 1.7
     assert indicators["vwap"] == 221
+    update_all_indicators(indicators, tick(224, 1700, 1))
+    assert indicators["vwap"] == 221
+    assert indicators["_vwap_state"]["cum_vol"] == 4
 
 
 def test_zero_historical_volume_cannot_trigger_surge(history):
