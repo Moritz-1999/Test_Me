@@ -336,7 +336,7 @@ def update_candles(data: object, tick: dict) -> None:
                 "volume": partial["volume"],
                 "ts": partial["ts"],
             }
-            data.intraday_candles[res].append(finalised)
+            data.intraday_candles.setdefault(res, []).append(finalised)
 
             # Start a new partial candle for the current period.
             candle_minute = (period * res) % 60
@@ -459,6 +459,7 @@ async def tick_router(tick_queue: asyncio.Queue) -> None:
 
             if state_changed or force_push:
                 delta: dict = {
+                    **data.public_indicators(),
                     "symbol": sym,
                     "ltp": tick.get("ltp") or tick.get("last_price"),
                     "volume": tick.get("volume") or tick.get("vol"),
