@@ -369,7 +369,8 @@ async def _load_symbol(
 
     arr = await _fetch_candles(client, symbol, from_date, to_date)
 
-    if arr.shape[0] > 0:
+    # refresh_eod must merge its short fetch with the cache before writing.
+    if arr.shape[0] > 0 and not force_fetch:
         try:
             _save_parquet(arr, path)
         except Exception as exc:  # noqa: BLE001
@@ -400,9 +401,13 @@ async def load_all_historical(
         Mapping of instrument_key → ndarray of shape (N, 6).
         Symbols that failed entirely map to an empty (0, 6) array.
     """
-    today = _now_ist().date()
+    now = _now_ist()
+    today = now.date()
     from_date = today - timedelta(days=_CALENDAR_DAYS_BACK)
-    to_date = today
+    # During trading, today's developing bar comes from the live tick.
+    before_close = (now.hour, now.minute) < (_MARKET_CLOSE_HOUR, _MARKET_CLOSE_MINUTE)
+    to_date = today - timedelta(days=1) if before_close else today
+    midnight_ms = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
 
     total = len(symbols)
     results: dict[str, np.ndarray] = {}
@@ -427,6 +432,9 @@ async def load_all_historical(
             )
 
             for sym, arr in batch_results:
+                # A same-day cache can also contain an unfinished bar.
+                if before_close and len(arr) and arr[-1, COL_TS] >= midnight_ms:
+                    arr = arr[arr[:, COL_TS] < midnight_ms]
                 results[sym] = arr
 
             loaded_so_far = min(batch_start + _BATCH_SIZE, total)

@@ -73,6 +73,7 @@ except ImportError as exc:
 
 # --- data.store -------------------------------------------------------------
 try:
+    from screener.indicators import init_indicators_from_history, reset_vwap
     from data.store import symbol_data, init_symbol, get_snapshot  # type: ignore[import]
 except ImportError as exc:
     logger.error("Failed to import data.store: %s — using stubs.", exc)
@@ -212,6 +213,7 @@ async def eod_refresh_scheduler() -> None:
     _eod_refreshed_today: str = ""   # tracks the date string of the last EOD refresh
     _vwap_reset_today: str = ""      # tracks the date string of the last VWAP reset
 
+    completed_history: dict[str, Any] = {}
     logger.info("EOD refresh scheduler started.")
 
     while True:
@@ -228,7 +230,9 @@ async def eod_refresh_scheduler() -> None:
             if hhmm == "15:35" and _eod_refreshed_today != date_str:
                 logger.info("EOD refresh triggered at %s IST.", hhmm)
                 try:
-                    await refresh_eod(list(symbol_data.keys()))
+                    # Promote the completed bar at the next open, so late ticks
+                    # cannot count the same session twice.
+                    completed_history = await refresh_eod(list(symbol_data))
                     logger.info("EOD refresh completed for %d symbols.", len(symbol_data))
                 except Exception:  # noqa: BLE001
                     logger.exception("EOD refresh failed.")
@@ -240,14 +244,13 @@ async def eod_refresh_scheduler() -> None:
             if hhmm == "09:14" and _vwap_reset_today != date_str:
                 logger.info("Resetting VWAP states for all symbols at %s IST.", hhmm)
                 reset_count = 0
-                for data in symbol_data.values():
+                for symbol, data in symbol_data.items():
                     try:
-                        if hasattr(data, "indicators") and data.indicators is not None:
-                            data.indicators.cum_tpv = 0.0
-                            data.indicators.cum_vol = 0.0
-                        elif hasattr(data, "cum_tpv"):
-                            data.cum_tpv = 0.0
-                            data.cum_vol = 0.0
+                        reset_vwap(data.indicators)
+                        history = completed_history.pop(symbol, None)
+                        if history is not None and len(history):
+                            data.indicators = init_indicators_from_history(history)
+                            data.ohlcv_hist = history
                         reset_count += 1
                     except Exception:  # noqa: BLE001
                         logger.exception("VWAP reset failed for a symbol.")
@@ -394,18 +397,6 @@ async def get_symbol(symbol_key: str) -> dict:
     if hasattr(data, "last_tick") and data.last_tick:
         last_tick = dict(data.last_tick)
 
-    # Collect indicators (convert dataclass/object to dict where possible)
-    indicators: dict = {}
-    if hasattr(data, "indicators") and data.indicators is not None:
-        ind = data.indicators
-        if hasattr(ind, "__dict__"):
-            indicators = {
-                k: v for k, v in ind.__dict__.items()
-                if not k.startswith("_")
-            }
-        elif isinstance(ind, dict):
-            indicators = ind
-
     # Recent intraday candles (last 30 of the 1-min resolution)
     recent_candles: list[dict] = []
     if hasattr(data, "intraday_candles") and data.intraday_candles:
@@ -415,7 +406,7 @@ async def get_symbol(symbol_key: str) -> dict:
     return {
         "symbol": symbol_key,
         "last_tick": last_tick,
-        "indicators": indicators,
+        "indicators": data.public_indicators(),
         "screener_match": bool(getattr(data, "screener_match", False)),
         "recent_candles": recent_candles,
     }
@@ -430,20 +421,12 @@ async def screener_matches() -> list[dict]:
             continue
 
         last_tick = getattr(data, "last_tick", {}) or {}
-        indicators: dict = {}
-        ind = getattr(data, "indicators", None)
-        if ind is not None:
-            if hasattr(ind, "__dict__"):
-                indicators = {k: v for k, v in ind.__dict__.items() if not k.startswith("_")}
-            elif isinstance(ind, dict):
-                indicators = ind
-
         matches.append(
             {
                 "symbol": symbol,
                 "ltp": last_tick.get("ltp") or last_tick.get("last_price"),
                 "volume": last_tick.get("volume") or last_tick.get("vol"),
-                "indicators": indicators,
+                "indicators": data.public_indicators(),
             }
         )
     return matches

@@ -56,8 +56,8 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
         ``adx14``  – ADX value in [0, 100]
         ``bb_upper``, ``bb_mid``, ``bb_lower``  – Bollinger Band levels
         ``vol_20d_avg``  – 20-bar average volume
-        ``vol_ratio``    – current volume / vol_20d_avg  (1.0 on init)
-        ``vwap``         – 0.0 on init; reset each session at 09:15 IST
+        ``vol_ratio``    – day volume / vol_20d_avg (0.0 on init)
+        ``vwap``         – 0.0 on init; reset each session at 09:14 IST
 
         States (prefix ``_``)
         ----------------------
@@ -85,7 +85,7 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
         if len(series) < period:
             # Seed with simple mean of available data
             val = float(np.mean(series))
-            return val, {"value": val, "period": period}
+            return val, {"value": val, "period": period, "count": len(series)}
         # Seed = SMA of first ``period`` bars, then apply EMA multiplier
         val = float(np.mean(series[:period]))
         k = 2.0 / (period + 1)
@@ -100,7 +100,9 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
 
     # ---- RSI-14 (Wilder's smoothed) -----------------------------------------
     rsi_period = 14
-    if n >= rsi_period + 1:
+    # With exactly 14 closes, seed the first 13 changes so today's
+    # projection can supply the 14th without publishing a premature RSI.
+    if n >= rsi_period:
         deltas = np.diff(closes)
         gains = np.where(deltas > 0, deltas, 0.0)
         losses = np.where(deltas < 0, -deltas, 0.0)
@@ -111,7 +113,7 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
         for g, l in zip(gains[rsi_period:], losses[rsi_period:]):
             avg_gain = (avg_gain * (rsi_period - 1) + g) / rsi_period
             avg_loss = (avg_loss * (rsi_period - 1) + l) / rsi_period
-        rsi14 = _rsi_from_avgs(avg_gain, avg_loss)
+        rsi14 = _rsi_from_avgs(avg_gain, avg_loss) if n > rsi_period else 50.0
         rsi_state: dict[str, Any] = {
             "avg_gain": avg_gain,
             "avg_loss": avg_loss,
@@ -129,7 +131,7 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
 
     # ---- ATR-14 (Wilder) ----------------------------------------------------
     atr_period = 14
-    if n >= atr_period + 1:
+    if n >= atr_period:
         trs = _true_ranges(highs, lows, closes)
         atr14 = float(np.mean(trs[:atr_period]))          # seed = simple avg
         for tr in trs[atr_period:]:
@@ -170,9 +172,7 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
 
     # ---- Volume 20-bar average ----------------------------------------------
     vol_tail = volumes[max(0, n - bb_period):]
-    vol_20d_avg = float(np.mean(vol_tail)) if len(vol_tail) > 0 else 1.0
-    if vol_20d_avg == 0.0:
-        vol_20d_avg = 1.0  # guard against zero-volume history
+    vol_20d_avg = float(np.mean(vol_tail)) if len(vol_tail) > 0 else 0.0
 
     # ---- VWAP state (reset at session open) ---------------------------------
     vwap_state: dict[str, float] = {"cum_tpv": 0.0, "cum_vol": 0.0}
@@ -184,15 +184,16 @@ def init_indicators_from_history(ohlcv_hist: np.ndarray) -> dict[str, Any]:
         "ema50":       ema50,
         "ema200":      ema200,
         "rsi14":       rsi14,
-        "atr14":       atr14,
+        "atr14":       atr14 if n > atr_period else math.nan,
         "adx14":       adx14,
         "bb_upper":    bb_upper,
         "bb_mid":      bb_mid,
         "bb_lower":    bb_lower,
         "vol_20d_avg": vol_20d_avg,
-        "vol_ratio":   1.0,
+        "vol_ratio":   0.0,
         "vwap":        0.0,
         # --- mutable states ---
+        "_history_size": n,
         "_ema9_state":   ema9_state,
         "_ema21_state":  ema21_state,
         "_ema50_state":  ema50_state,
@@ -238,7 +239,13 @@ def update_ema(state: dict[str, Any], price: float, period: int) -> float:
         # Seed with first available price
         state["value"] = price
         return price
-    k = 2.0 / (period + 1)
+    # Before a full period is available bootstrap uses the running mean.
+    count = state.get("count", period)
+    if count < period:
+        state["count"] = count + 1
+        k = 1.0 / (count + 1)
+    else:
+        k = 2.0 / (period + 1)
     val = price * k + state["value"] * (1.0 - k)
     state["value"] = val
     return val
@@ -501,95 +508,54 @@ def update_all_indicators(
     *,
     candle_close: bool = False,
 ) -> None:
-    """Master indicator update function — called on every market tick.
+    """Project one developing daily bar from the last completed session.
 
-    Mutates ``indicators`` **in-place**. All individual updaters are O(1).
-
-    Parameters
-    ----------
-    indicators:
-        The dict returned by :func:`init_indicators_from_history` (or a
-        subsequent call to this function).
-    tick:
-        Dict with the following keys:
-
-        ``ltp``         – last traded price
-        ``ltq``         – last traded quantity (tick volume)
-        ``high``        – day high so far
-        ``low``         – day low so far
-        ``open``        – day open price
-        ``prev_close``  – previous session's close
-        ``volume``      – **total** day volume accumulated up to this tick
-                          (used to derive incremental tick volume for VWAP;
-                          pass ``ltq`` directly if only tick vol is available)
-
-    candle_close:
-        ``False`` by default. Set to ``True`` when called at the close of a
-        completed 1-minute candle to trigger ADX update (ADX is candle-based,
-        not tick-based).
-
-    Notes
-    -----
-    *   VWAP accumulates using ``ltq`` (tick quantity). If your feed delivers
-        only cumulative day volume, compute the delta externally and store it
-        in ``ltq``.
-    *   ATR uses the intraday day-high / day-low (not a per-candle range). For
-        candle-based ATR, call :func:`update_atr` separately.
-    *   ``vol_ratio = ltq / vol_20d_avg``. Comparing a single tick's volume
-        to a 20-bar average is a rough signal; many implementations use the
-        cumulative day volume instead — adapt as required.
+    Feed high/low and volume are session totals. Only VWAP accumulates ticks
+    using last traded quantity. The candle_close keyword remains accepted for
+    callers that signal minute boundaries, which do not close the daily bar.
     """
-    ltp        = float(tick["ltp"])
-    ltq        = float(tick["ltq"])
-    high       = float(tick["high"])
-    low        = float(tick["low"])
-    prev_close = float(tick["prev_close"])
+    ltp = float(tick["ltp"])
+    high = float(tick.get("high") or ltp)
+    low = float(tick.get("low") or ltp)
+    ltq = float(tick.get("ltq") or 0)
+    volume = float(tick.get("volume") or 0)
 
-    # ---- EMAs ---------------------------------------------------------------
-    indicators["ema9"]   = update_ema(indicators["_ema9_state"],   ltp, 9)
-    indicators["ema21"]  = update_ema(indicators["_ema21_state"],  ltp, 21)
-    indicators["ema50"]  = update_ema(indicators["_ema50_state"],  ltp, 50)
-    indicators["ema200"] = update_ema(indicators["_ema200_state"], ltp, 200)
+    # The incremental helpers mutate their inputs. Keep the historical seeds
+    # intact, including both bounded deques, regardless of tick frequency.
+    for period in (9, 21, 50, 200):
+        key = f"ema{period}"
+        seed = indicators[f"_{key}_state"]
+        indicators[key] = update_ema(seed.copy(), ltp, period)
 
-    # ---- RSI ----------------------------------------------------------------
-    indicators["rsi14"] = update_rsi(
-        indicators["_rsi_state"],
-        price=ltp,
-        prev_close=indicators["_rsi_state"]["prev_close"],
+    rsi = indicators["_rsi_state"].copy()
+    prev_close = rsi["prev_close"] or float(tick.get("prev_close") or ltp)
+    if indicators["_history_size"] >= 14:
+        indicators["rsi14"] = update_rsi(rsi, ltp, prev_close)
+        indicators["atr14"] = update_atr(
+            indicators["_atr_state"].copy(), high, low, prev_close
+        )
+
+    adx = indicators["_adx_state"].copy()
+    adx["dx_values"] = adx["dx_values"].copy()
+    indicators["adx14"] = update_adx(
+        adx, high, low, adx["prev_high"], adx["prev_low"], prev_close
     )
 
-    # ---- VWAP ---------------------------------------------------------------
+    bb = indicators["_bb_state"].copy()
+    bb["prices"] = bb["prices"].copy()
+    indicators["bb_upper"], indicators["bb_mid"], indicators["bb_lower"] = (
+        update_bollinger(bb, ltp)
+    )
+
+    avg_volume = indicators["vol_20d_avg"]
+    indicators["vol_ratio"] = volume / avg_volume if avg_volume > 0 else 0.0
     indicators["vwap"] = update_vwap(indicators["_vwap_state"], ltp, ltq)
 
-    # ---- ATR (intraday day-range based) ------------------------------------
-    indicators["atr14"] = update_atr(
-        indicators["_atr_state"],
-        high=high,
-        low=low,
-        prev_close=prev_close,
-    )
 
-    # ---- Bollinger Bands ----------------------------------------------------
-    bb_upper, bb_mid, bb_lower = update_bollinger(indicators["_bb_state"], ltp)
-    indicators["bb_upper"] = bb_upper
-    indicators["bb_mid"]   = bb_mid
-    indicators["bb_lower"] = bb_lower
-
-    # ---- Volume ratio -------------------------------------------------------
-    vol_20d_avg = indicators["vol_20d_avg"]
-    indicators["vol_ratio"] = ltq / vol_20d_avg if vol_20d_avg > 0.0 else 1.0
-
-    # ---- ADX (only on candle close) ----------------------------------------
-    if candle_close:
-        adx_state = indicators["_adx_state"]
-        indicators["adx14"] = update_adx(
-            adx_state,
-            high=high,
-            low=low,
-            prev_high=adx_state["prev_high"],
-            prev_low=adx_state["prev_low"],
-            prev_close=adx_state["prev_close"],
-        )
+def reset_vwap(indicators: dict[str, Any]) -> None:
+    """Clear the session accumulators and displayed VWAP before market open."""
+    indicators["_vwap_state"].update(cum_tpv=0.0, cum_vol=0.0)
+    indicators["vwap"] = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -632,6 +598,8 @@ def _bb_from_deque(prices: deque[float], num_std: float) -> tuple[float, float, 
 
     Returns ``(upper, mid, lower)``. If fewer than 2 prices exist, std = 0.
     """
+    if not prices:
+        return (math.nan, math.nan, math.nan)
     arr = np.array(prices, dtype=float)
     mid = float(np.mean(arr))
     std = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0

@@ -336,7 +336,7 @@ def update_candles(data: object, tick: dict) -> None:
                 "volume": partial["volume"],
                 "ts": partial["ts"],
             }
-            data.intraday_candles[res].append(finalised)
+            data.intraday_candles.setdefault(res, []).append(finalised)
 
             # Start a new partial candle for the current period.
             candle_minute = (period * res) % 60
