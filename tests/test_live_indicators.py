@@ -105,10 +105,14 @@ def run_scheduler(monkeypatch, *times):
 
 @pytest.mark.parametrize("wake_minute", [14, 15])
 def test_0914_resets_session_vwap(stock, monkeypatch, wake_minute):
+    ws_manager.update_candles(stock, tick(220, 800))
+    ws_manager.update_candles(stock, tick(220, 900, minute=1))
+    assert stock.intraday_candles and stock.partial_candles
     update_all_indicators(stock.indicators, tick(220, 900, 100))
     run_scheduler(monkeypatch, OPEN.replace(minute=13), OPEN.replace(minute=wake_minute))
     assert stock.indicators["_vwap_state"] == {"cum_vol": 0, "cum_tpv": 0}
     assert stock.indicators["vwap"] == 0
+    assert not stock.intraday_candles and not stock.partial_candles
     update_all_indicators(stock.indicators, tick(222, 2, 2))
     assert stock.indicators["vwap"] == 222
 

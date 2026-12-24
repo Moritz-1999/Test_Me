@@ -250,6 +250,8 @@ async def eod_refresh_scheduler() -> None:
                 for symbol, data in symbol_data.items():
                     try:
                         reset_vwap(data.indicators)
+                        data.intraday_candles.clear()
+                        data.partial_candles.clear()
                         history = completed_history.pop(symbol, None)
                         if history is not None and len(history):
                             data.indicators = init_indicators_from_history(history)
