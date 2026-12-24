@@ -211,7 +211,10 @@ async def eod_refresh_scheduler() -> None:
     * 09:14 IST — reset intraday VWAP accumulators for all symbols.
     """
     _eod_refreshed_today: str = ""   # tracks the date string of the last EOD refresh
-    _vwap_reset_today: str = ""      # tracks the date string of the last VWAP reset
+    # A mid-session startup already has fresh accumulators. A running
+    # scheduler must catch up if a delayed wake misses the target minute.
+    started = _now_ist()
+    _vwap_reset_today = started.date().isoformat() if started.strftime("%H:%M") > "09:14" else ""
 
     completed_history: dict[str, Any] = {}
     logger.info("EOD refresh scheduler started.")
@@ -241,7 +244,7 @@ async def eod_refresh_scheduler() -> None:
             # ----------------------------------------------------------------
             # 09:14 IST — Reset VWAP accumulators before market open
             # ----------------------------------------------------------------
-            if hhmm == "09:14" and _vwap_reset_today != date_str:
+            if hhmm >= "09:14" and _vwap_reset_today != date_str:
                 logger.info("Resetting VWAP states for all symbols at %s IST.", hhmm)
                 reset_count = 0
                 for symbol, data in symbol_data.items():

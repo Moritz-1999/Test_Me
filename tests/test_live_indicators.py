@@ -90,6 +90,7 @@ def test_zero_historical_volume_cannot_trigger_surge(history):
 def run_scheduler(monkeypatch, *times):
     # Run one scheduler iteration for each synthetic clock reading.
     clock = iter(times)
+    monkeypatch.setattr(main, "_now_ist", lambda: times[0] - timedelta(minutes=1))
 
     async def advance(_seconds):
         now = next(clock, None)
@@ -102,9 +103,10 @@ def run_scheduler(monkeypatch, *times):
         asyncio.run(main.eod_refresh_scheduler())
 
 
-def test_0914_resets_session_vwap(stock, monkeypatch):
+@pytest.mark.parametrize("wake_minute", [14, 15])
+def test_0914_resets_session_vwap(stock, monkeypatch, wake_minute):
     update_all_indicators(stock.indicators, tick(220, 900, 100))
-    run_scheduler(monkeypatch, OPEN - timedelta(minutes=1))
+    run_scheduler(monkeypatch, OPEN.replace(minute=13), OPEN.replace(minute=wake_minute))
     assert stock.indicators["_vwap_state"] == {"cum_vol": 0, "cum_tpv": 0}
     assert stock.indicators["vwap"] == 0
     update_all_indicators(stock.indicators, tick(222, 2, 2))
