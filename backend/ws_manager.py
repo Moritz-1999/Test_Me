@@ -459,6 +459,7 @@ async def tick_router(tick_queue: asyncio.Queue) -> None:
 
             if state_changed or force_push:
                 delta: dict = {
+                    **data.public_indicators(),
                     "symbol": sym,
                     "ltp": tick.get("ltp") or tick.get("last_price"),
                     "volume": tick.get("volume") or tick.get("vol"),

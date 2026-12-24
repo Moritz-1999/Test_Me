@@ -152,9 +152,11 @@ def get_snapshot() -> list[dict[str, Any]]:
     """
     snapshot: list[dict[str, Any]] = []
     for sym, data in symbol_data.items():
+        indicators = data.public_indicators()
         entry: dict[str, Any] = {
+            **indicators,
             "symbol": sym,
-            "indicators": data.public_indicators(),
+            "indicators": indicators,
             "last_tick": _serialise_float_dict(data.last_tick),
             "screener_match": data.screener_match,
             "intraday_candles": {

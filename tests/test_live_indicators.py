@@ -144,7 +144,12 @@ def test_router_matches_stock_across_minute_boundary(stock, monkeypatch):
             await queue.put(tick(221, 1700, minute=1))
             await asyncio.wait_for(queue.join(), timeout=2)
             assert stock.screener_match
-            assert manager.delta_buffer[-1]["screener_match"] is True
+            delta = manager.delta_buffer[-1]
+            assert delta["screener_match"] is True
+            for row in (delta, store.get_snapshot()[0]):
+                assert row["vol_ratio"] == 1.7
+                assert row["vwap"] == 220.5
+                assert row["rsi14"] == stock.indicators["rsi14"]
             matches = await main.screener_matches()
             assert [match["symbol"] for match in matches] == [SYMBOL]
             assert matches[0]["indicators"]["vol_ratio"] == 1.7
